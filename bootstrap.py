@@ -1,5 +1,4 @@
 import os, subprocess, sys
-from src.rede.database.database import verificarCriarBanco, criarTabelas
 
 VENV_DIR = "venv"
 
@@ -28,10 +27,15 @@ def venvPip():
 def initDb():
     """
         Cria o arquivo SQLite e as tabelas.
+        Roda com o python do venv, pois o sqlalchemy só está instalado lá.
     """
 
-    verificarCriarBanco()
-    criarTabelas()
+    subprocess.check_call([
+        venvPython(),
+        "-c",
+        "from src.rede.database.database import verificarCriarBanco, criarTabelas; "
+        "verificarCriarBanco(); criarTabelas()",
+    ])
 
 def main():
     """
