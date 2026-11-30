@@ -1,14 +1,20 @@
+import os
 from typing import Literal
 from datetime import date
 from dotenv import load_dotenv
 from fastapi import APIRouter, HTTPException, Response, status, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, model_validator
-from src.rede.services.rede import *
+from src.rede.services.rede.autenticacao import AutenticacaoService
+from src.rede.services.rede.vendas import VendasService
 from src.rede.services.rotina import RotinaService
 load_dotenv()
 
 COMPANY_NUMBER_LIST = [int(x) for x in os.getenv("COMPANY_NUMBER_LIST", "").split(",") if x.isdigit()]
+
+# ==========================================
+#                  MODELS
+# ==========================================
 
 class AutenticacaoModel(BaseModel):
     ambiente: Literal['trn', 'prd']
@@ -150,6 +156,10 @@ def validar_token(credentials: HTTPAuthorizationCredentials = Depends(security))
     if (credentials.scheme != "Bearer") or (credentials.credentials is None) or (credentials.credentials == ""):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token de autenticação inválido")
     return credentials.credentials
+
+# ==========================================
+#                  ENDPOINTS
+# ==========================================
 
 @router.get("/info", status_code=status.HTTP_200_OK)
 def info():

@@ -87,7 +87,6 @@ class RotinaService():
             if not dados_pagamento_raw['content'].get('paymentsCreditOrders'):
                 return {"sucesso": True, "mensagem": f"Nenhum pagamento encontrado para o período especificado ({startDate.strftime('%d/%m/%Y')}-{endDate.strftime('%d/%m/%Y')})."}
             dados_pagamento = dados_pagamento_raw['content']['paymentsCreditOrders']
-            print(f"dados_pagamento: {dados_pagamento}")
 
             # Busca dados financeiros na API Sankhya com base nos salesSummaryNumber dos pagamentos encontrados
             lista_salesumnum = [d.get('saleSummaryNumber') for d in dados_pagamento]
