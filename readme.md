@@ -1,77 +1,98 @@
-# Rede API Client — Python
+# API de pagamentos Rede
 
-**Client Python REST para integração com a API de Vendas e Pagamentos da Rede (Itaú)**
+API FastAPI que integra a API da Rede (Itaú) ao ERP Sankhya. O projeto consulta vendas e pagamentos na Rede e atualiza os dados correspondentes no Sankhya.
 
-Este projeto provê uma base para acessar os serviços de **autenticação**, **criação/consulta de links de pagamento** e **consulta de relatórios de vendas e pagamentos** expostos pela API da Rede (Itaú). Ele encapsula chamadas HTTP, tratamento de respostas e integração com infraestrutura de logging, oferecendo um ponto centralizado para uso em aplicações backend Python.
+## Funcionalidades
 
-## Visão Geral
+- Autenticação na API da Rede para os ambientes de teste e produção.
+- Consulta de vendas parceladas e de pagamentos por ordem de crédito ou identificador.
+- Rotinas para consultar pagamentos e atualizar os dados financeiros no Sankhya.
+- Agendamento diário da atualização dos pagamentos do dia anterior.
+- Persistência local dos tokens de acesso em SQLite.
 
-- **Autenticação** — Geração e renovação de tokens de acesso conforme o modelo suportado pela Rede.
-- **Links de Pagamento** — Criação, consulta e gestão de links para pagamento online.
-- **Relatórios de Vendas e Pagamentos** — Consulta de transações, vendas e pagamentos.
-- **Infraestrutura de Logging** — Registro de chamadas e respostas para auditoria e diagnóstico.
-- **Estrutura Modular** — Organização por responsabilidade, facilitando manutenção e evolução.
-
-## Estrutura do Projeto
+## Estrutura do projeto
 
 ```text
 rede/
-├── pyproject.toml
-├── README.md
-├── .gitignore
-├── .env
 ├── bootstrap.py
 ├── __main__.py
-├── src/
-│   └── rede/
-│       ├── app.py
-│       ├── main.py
-│       ├── controllers/
-│       │   └── api.py
-│       ├── database/
-│       │   ├── database.py
-│       │   └── models.py
-│       ├── services/
-│       │   ├── rede.py
-│       │   ├── rotina.py
-│       │   ├── sankhya.py
-│       │   ├── scheduler.py
-│       │   └── token.py
-│       ├── utils/
-│       │   └── log.py
-│       ├── app.py
-│       └── main.py
-└── logs/
+├── example.env
+├── pyproject.toml
+├── readme.md
+└── src/
+    └── rede/
+        ├── app.py
+        ├── main.py
+        ├── controllers/
+        │   └── api.py
+        ├── database/
+        │   ├── database.py
+        │   └── models.py
+        ├── scripts/
+        │   └── consultar-venda-por-nsu.py
+        ├── services/
+        │   ├── rotina.py
+        │   ├── scheduler.py
+        │   ├── token.py
+        │   ├── rede/
+        │   │   ├── autenticacao.py
+        │   │   ├── link_pagamento.py
+        │   │   └── vendas.py
+        │   └── sankhya/
+        │       ├── autenticacao.py
+        │       ├── financeiro.py
+        │       └── pagamento.py
+        └── utils/
+            └── log.py
 ```
 
-## Instalação
+## Instalação e execução
 
-```bash
-# Clone o repositório
-git clone https://github.com/tieisen/rede.git
+Use Python 3.10 ou superior. Na raiz do repositório, prepare o ambiente virtual, instale as dependências e inicialize o banco SQLite:
 
-# Execute o setup do projeto
+```powershell
 python .
 ```
 
-## Configuração
+Esse comando cria o ambiente `venv` e instala o projeto na primeira execução. Em seguida, copie `example.env` para `.env`, ajuste as configurações e inicie a API:
 
-Antes de utilizar a API, é necessário possuir credenciais válidas (Company Number, Client ID e Client Secret) junto à **Rede (Itaú)**, tanto para ambiente de Teste quanto para Produção.
-
-As credenciais podem ser configuradas via arquivo `.env` utilizando o arquivo de exemplo:
-
-```env
-BASIC_CLIENT_TEST = "seu_client_id_teste:seu_client_secret_teste"
+```powershell
+Copy-Item example.env .env
+venv\Scripts\python -m rede.main
 ```
 
-## Funcionalidades Disponíveis
+O servidor usa `HOST` e `PORT` do `.env`. A documentação interativa do FastAPI fica disponível em `/docs`.
 
-| Funcionalidade                     | Descrição |
-|-----------------------------------|-----------|
-| Autenticação                      | Obtenção de token de acesso à API da Rede |
-| Criação de Link de Pagamento      | Geração de links para cobrança online |
-| Consulta de Link de Pagamento     | Consulta de status e detalhes do link |
-| Relatórios de Vendas e Pagamentos | Consulta de transações e conciliação |
-| Logging                           | Registro estruturado de eventos e erros |
+## Configuração
 
+Use `example.env` como modelo. Configure, conforme os ambientes e serviços utilizados:
 
+- `HOST`, `PORT`, `API_TITLE`, `API_DESCRIPTION` e `API_VERSION` para a API.
+- `COMPANY_NUMBER_LIST` com os números das empresas separados por vírgula. Essa lista define as empresas aceitas pelas rotas e processadas pelo agendador.
+- `BASIC_CLIENT_*` e `URL_*` para autenticação e URLs da Rede; os sufixos identificam serviço e ambiente.
+- As credenciais e configurações de acesso ao Sankhya.
+
+O código do Sankhya também lê `URL_AUTH_SNK`, `XTOKEN` e `APP_ID`; essas variáveis não constam no `example.env` atual e devem ser configuradas quando a integração com o Sankhya for utilizada. Não versione o arquivo `.env`.
+
+## Rotas
+
+| Método | Rota | Descrição |
+|---|---|---|
+| `GET` | `/info` | Verifica o estado da API. |
+| `POST` | `/auth/login` | Solicita um token de acesso à Rede. |
+| `POST` | `/vendas/consulta-parcelas` | Consulta vendas parceladas. |
+| `POST` | `/vendas/consulta-pgto-oc` | Consulta pagamentos por ordem de crédito. |
+| `POST` | `/vendas/consulta-pgto-id` | Consulta um pagamento por `paymentId`. |
+| `POST` | `/rotina/registra-pagamento` | Consulta os dados de pagamento de uma venda pelo NSU. |
+| `POST` | `/rotina/atualiza-pagamento` | Atualiza os dados de pagamento no Sankhya. |
+
+As rotas `/vendas` exigem um cabeçalho `Authorization: Bearer <token>`. Atualmente, a dependência confere apenas a presença de um Bearer não vazio; ela não valida o token recebido. Os modelos das rotas e os formatos dos corpos podem ser consultados em `/docs`.
+
+## Agendamento
+
+Ao iniciar a aplicação, o APScheduler registra uma execução diária às 01:00, no fuso `America/Sao_Paulo`. A tarefa busca os pagamentos do dia anterior para cada empresa em `COMPANY_NUMBER_LIST` e atualiza os dados no Sankhya.
+
+## Documentação adicional
+
+- [DOCUMENTACAO_TECNICA.md](./DOCUMENTACAO_TECNICA.md): modelos, rotas e serviços.
+- [Termos da conciliação Rede.html](./Termos%20da%20concilia%C3%A7%C3%A3o%20Rede.html): referência dos termos da conciliação.
