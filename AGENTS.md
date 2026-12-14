@@ -34,6 +34,7 @@ src/rede/
 ├── database/
 │   ├── database.py              # SQLAlchemy e SQLite
 │   └── models.py                # Modelo Token
+├── models/                      # Dataclasses de Rede, Sankhya, tokens e retornos
 ├── scripts/                     # Scripts auxiliares
 ├── services/
 │   ├── rotina.py                # Orquestra Rede → Sankhya
@@ -46,7 +47,8 @@ src/rede/
 │   └── sankhya/
 │       ├── autenticacao.py
 │       ├── financeiro.py
-│       └── pagamento.py
+│       ├── pagamento.py
+│       └── retorno.py           # Leitura de respostas e payload do DatasetSP.save
 └── utils/log.py                 # Logging em ./logs/AAAAMM.log
 ```
 
@@ -79,7 +81,7 @@ A dependência `validar_token` verifica apenas se há um Bearer não vazio; não
 - Os serviços ficam em `src/rede/services/sankhya/`.
 - O gateway usa `CRUDServiceProvider.loadRecords` para leitura e `DatasetSP.save` para gravação.
 - A entidade `AD_REDEPAGAMENTO` é atualizada por `PagamentoService`.
-- O payload de `DatasetSP.save` referencia campos por posição em `self.fields`. Não altere a ordem sem ajustar os payloads correspondentes.
+- O payload de `DatasetSP.save` referencia campos por posição em `self.fields`. Monte os registros com `RegistroDataset`, que converte o nome do campo na posição.
 - As datas da Rede usam `AAAA-MM-DD`; as do Sankhya, `DD/MM/AAAA`. O cruzamento usa `saleSummaryNumber` ↔ `salesumnum` e a data de vencimento.
 - O código lê `URL_AUTH_SNK`, `XTOKEN` e `APP_ID`, variáveis que não estão no `example.env`.
 
@@ -100,7 +102,8 @@ Nunca faça commit de `.env`, arquivos de tokens `*.json`, bancos `*.sqlite` ou 
 - Use nomes de métodos e variáveis em camelCase e português; nomes de classes terminam em `Service`.
 - Preserve os imports absolutos existentes, que começam com `src.rede...`; execute os comandos a partir da raiz do repositório.
 - Mantenha os padrões de logger, `load_dotenv()` e tratamento de erros usados nos módulos existentes.
-- Retornos das rotinas seguem o formato `{"sucesso": bool, "mensagem": str, ...}`.
+- Dados trocados entre services, rotina e rotas usam as dataclasses de `src/rede/models/`; converta o JSON das APIs logo após a chamada (`deJson`/`deLinha`). Dicionários ficam restritos ao JSON enviado ou recebido.
+- Retornos das rotinas usam `RetornoRotina`/`RetornoRegistro` (`sucesso`, `mensagem`, ...).
 - O banco é SQLite em `src/rede/database/db.sqlite`; o ambiente-alvo é Windows.
 
 ## Documentação do projeto

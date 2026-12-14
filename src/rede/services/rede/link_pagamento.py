@@ -1,7 +1,7 @@
 import os, requests
 from typing import Literal
-from functools import wraps
 from dotenv import load_dotenv
+from src.rede.models import Json
 from src.rede.services.rede.autenticacao import AutenticacaoService
 from src.rede.utils.log import set_logger
 logger = set_logger(__name__)
@@ -15,9 +15,9 @@ class LinkPagamentoService(AutenticacaoService):
         """
 
         super().__init__()
-        self.token = None
+        self.token:str | None = None
 
-    def validarAmbienteLink(self,ambiente: Literal['trn', 'prd']=None) -> str:
+    def validarAmbienteLink(self,ambiente: Literal['trn', 'prd'] | None=None) -> str:
         """
             Retorna a URL base da API de link de pagamento para o ambiente.
 
@@ -27,8 +27,8 @@ class LinkPagamentoService(AutenticacaoService):
             Retorno: URL_PT ou URL_PP do .env
         """
 
-        ambientes_validos = ['trn','prd']
-        url:str=''
+        ambientes_validos:list[str] = ['trn','prd']
+        url:str = ''
         if not ambiente:
             ambiente = self.ambiente
             if not ambiente:
@@ -39,9 +39,9 @@ class LinkPagamentoService(AutenticacaoService):
             assert ambiente in ambientes_validos
             match ambiente:
                 case 'trn':
-                    url = os.getenv('URL_PT')
+                    url = os.getenv('URL_PT', '')
                 case 'prd':
-                    url = os.getenv('URL_PP')
+                    url = os.getenv('URL_PP', '')
                 case _:
                     url = ''
                     raise ValueError(f"Ambiente inválido:\n>>{ambiente}")
@@ -52,7 +52,7 @@ class LinkPagamentoService(AutenticacaoService):
         return url
 
     @AutenticacaoService.accessToken
-    def consultarDetalhesLink(self,paymentLinkId:str,companyNumber:str,ambiente: Literal['trn', 'prd']=None) -> dict:
+    def consultarDetalhesLink(self,paymentLinkId:str,companyNumber:str,ambiente: Literal['trn', 'prd'] | None=None) -> Json:
         """
             Consulta os detalhes de um link de pagamento na API Rede.
 
@@ -66,10 +66,10 @@ class LinkPagamentoService(AutenticacaoService):
             *Não é utilizado*
         """
 
-        data:dict={}
+        data:Json={}
         url:str=''
-        header:dict={}
-        res:requests.Response=None
+        header:dict[str, str]={}
+        res:requests.Response | None=None
 
         url=self.validarAmbienteLink(ambiente=ambiente)
         url+=f'/details/{paymentLinkId}'
@@ -87,16 +87,15 @@ class LinkPagamentoService(AutenticacaoService):
             )
         except Exception as e:
             raise ConnectionError(f"Erro na consulta do link de pagamento {paymentLinkId}: {e}")
-        finally:
-            if res.ok:
-                data = res.json()
-            else:
-                raise ConnectionError(f"Erro {res.status_code} na consulta do link de pagamento {paymentLinkId}: {res.text}")
+
+        if not res.ok:
+            raise ConnectionError(f"Erro {res.status_code} na consulta do link de pagamento {paymentLinkId}: {res.text}")
+        data = res.json()
         
         return data
 
     @AutenticacaoService.accessToken
-    def criarLink(self,companyNumber:str,body:dict,ambiente: Literal['trn', 'prd']=None) -> dict:
+    def criarLink(self,companyNumber:str,body:Json,ambiente: Literal['trn', 'prd'] | None=None) -> Json:
         """
             Cria um link de pagamento na API Rede.
 
@@ -110,10 +109,10 @@ class LinkPagamentoService(AutenticacaoService):
             *Não é utilizado*
         """
 
-        data:dict={}
+        data:Json={}
         url:str=''
-        header:dict={}
-        res:requests.Response=None
+        header:dict[str, str]={}
+        res:requests.Response | None=None
 
         url = self.validarAmbienteLink(ambiente=ambiente)
         url+='/create'            
@@ -132,10 +131,9 @@ class LinkPagamentoService(AutenticacaoService):
             )
         except Exception as e:
             raise ConnectionError(f"Erro na criação do link de pagamento: {e}")
-        finally:
-            if res.ok:
-                data = res.json()
-            else:
-                raise ConnectionError(f"Erro {res.status_code} na criação do link de pagamento: {res.text}")
+
+        if not res.ok:
+            raise ConnectionError(f"Erro {res.status_code} na criação do link de pagamento: {res.text}")
+        data = res.json()
         
         return data

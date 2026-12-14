@@ -17,7 +17,7 @@ class TokenService:
         sistema: str,
         accessToken: str,
         expiresAt: datetime | None = None,
-    ):
+    ) -> Token:
         """
             Grava o token do sistema na tabela tokens.
             Atualiza a linha se o sistema já existir, senão cria uma nova.

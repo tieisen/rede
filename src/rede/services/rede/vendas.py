@@ -1,7 +1,8 @@
 import os, requests
 from typing import Literal
-from datetime import date, datetime
+from datetime import date
 from dotenv import load_dotenv
+from src.rede.models import Json, Parcela, ParcelaResumo, PagamentoOc
 from src.rede.services.rede.autenticacao import AutenticacaoService
 from src.rede.utils.log import set_logger
 logger = set_logger(__name__)
@@ -15,7 +16,8 @@ class VendasService(AutenticacaoService):
         """
 
         super().__init__()
-        self.token = None        
+        self.token:str | None = None
+        self.dados_vendas_parceladas:list[Parcela] = []
 
     def validarAmbienteVendas(self,ambiente: Literal['trn', 'prd']=None) -> str:
         """
@@ -29,8 +31,8 @@ class VendasService(AutenticacaoService):
             Gera ValueError se o ambiente não for informado ou for inválido.
         """
 
-        ambientes_validos = ['trn','prd']
-        url:str=''
+        ambientes_validos:list[str] = ['trn','prd']
+        url:str | None = None
         if not ambiente:
             ambiente = self.ambiente
             if not ambiente:
@@ -44,12 +46,23 @@ class VendasService(AutenticacaoService):
             case 'prd':
                 url = os.getenv('URL_SP')
             case _:
-                url = ''
-                raise ValueError(f"Ambiente inválido:\n>>{ambiente}")           
+                raise ValueError(f"Ambiente inválido:\n>>{ambiente}")
+        if not url:
+            raise ValueError(f"URL da API de vendas não configurada para o ambiente {ambiente}")
         return url
 
+    def montarHeader(self) -> dict[str, str]:
+        """
+            Header das consultas à API de vendas, com o token atual.
+        """
+
+        return {
+            "Authorization": f"Bearer {self.token}",
+            "Content-Type": "application/json"
+        }
+
     @AutenticacaoService.accessToken
-    def consultarVendasParceladas(self,companyNumber:int,startDate:date,endDate:date,nsu:int=None,ambiente:Literal['trn', 'prd']=None) -> dict:
+    def consultarVendasParceladas(self,companyNumber:int,startDate:date,endDate:date,nsu:int | None=None,ambiente:Literal['trn', 'prd'] | None=None) -> list[Parcela]:
 
         """
             Consulta a API do Itaú para buscar vendas parceladas
@@ -79,46 +92,37 @@ class VendasService(AutenticacaoService):
                         discountAmount                          desconto (taxa)
                         originalAmount, originalNetAmount,
                         originalDiscountAmount, valueChange     valores originais e se houve ajuste
+
+            Retorno: parcelas encontradas (também guardadas em self.dados_vendas_parceladas);
+                     [] se a consulta não retornar dados (HTTP 204)
         """
 
-        data:dict={}
-        url:str=''
-        header:dict={}
-        res:requests.Response=None
-
-        url=self.validarAmbienteVendas(ambiente=ambiente)
+        url:str = self.validarAmbienteVendas(ambiente=ambiente)
         if nsu:
             url+=f"/v2/payments/installments/{companyNumber}?saleDate={startDate.strftime('%Y-%m-%d')}&nsu={nsu}"
         else:
             url+=f"/v1/sales/installments?parentCompanyNumber={companyNumber}&subsidiaries={companyNumber}&startDate={startDate.strftime('%Y-%m-%d')}&endDate={endDate.strftime('%Y-%m-%d')}"
 
-        header={
-            "Authorization": f"Bearer {self.token}",
-            "Content-Type": "application/json"
-        }
-
         try:
             res = requests.get(
                 url=url,
-                headers=header
+                headers=self.montarHeader()
             )
         except Exception as e:
             raise ConnectionError(f"Erro na consulta de vendas parceladas: {e}")
-        finally:
-            match res.status_code:
-                case 200:
-                    data = res.json()
-                    self.dados_vendas_parceladas = data.get("content",{}).get("installments",[])
-                case 204:
-                    data = {
-                        "message": f"A consulta não retornou dados. NSU: {nsu}. Data: {startDate.strftime('%d/%m/%Y')}"
-                        }
-                case _:
-                    raise ConnectionError(f"Erro {res.status_code} na consulta de vendas parceladas: {res.text}")
-        return data
+
+        match res.status_code:
+            case 200:
+                parcelas = res.json().get("content",{}).get("installments",[])
+                self.dados_vendas_parceladas = [Parcela.deJson(parcela) for parcela in parcelas]
+            case 204:
+                self.dados_vendas_parceladas = []
+            case _:
+                raise ConnectionError(f"Erro {res.status_code} na consulta de vendas parceladas: {res.text}")
+        return self.dados_vendas_parceladas
     
     @AutenticacaoService.accessToken
-    def consultarPagamentosOc(self,companyNumber:int,startDate:date,endDate:date,ambiente:Literal['trn', 'prd']=None) -> dict:
+    def consultarPagamentosOc(self,companyNumber:int,startDate:date,endDate:date,ambiente:Literal['trn', 'prd'] | None=None) -> list[PagamentoOc]:
         
         """
             Consulta pagamentos na API do Itaú por ordem de crédito
@@ -142,42 +146,31 @@ class VendasService(AutenticacaoService):
                     discountAmount       float   descontos/taxas
                     netAmount            float   líquido creditado
                 cursor.hasNextKey      bool    paginação
+
+            Retorno: pagamentos encontrados; [] se a consulta não retornar dados
         """
-        
-        data:dict={}
-        url:str=''
-        header:dict={}
-        res:requests.Response=None    
 
-        url=self.validarAmbienteVendas(ambiente=ambiente)
+        url:str = self.validarAmbienteVendas(ambiente=ambiente)
         url+=f'/v1/payments/credit-orders?parentCompanyNumber={companyNumber}&subsidiaries={companyNumber}&startDate={startDate.strftime('%Y-%m-%d')}&endDate={endDate.strftime('%Y-%m-%d')}'
-
-        header={
-            "Authorization": f"Bearer {self.token}",
-            "Content-Type": "application/json"
-        }
 
         try:
             res = requests.get(
                 url=url,
-                headers=header
+                headers=self.montarHeader()
             )
         except Exception as e:
             raise ConnectionError(f"Erro na consulta de pagamentos: {e}")
-        finally:
-            if res.ok and res.text:
-                data = res.json()
-            elif res.ok and not res.text:
-                data = {
-                    "message": f"A consulta não retornou dados. Período: {startDate.strftime('%d/%m/%Y')} - {endDate.strftime('%d/%m/%Y')}"
-                }
-            else:
-                raise ConnectionError(f"Erro {res.status_code} na consulta de pagamentos: {res.text}")
-        
-        return data
+
+        if not res.ok:
+            raise ConnectionError(f"Erro {res.status_code} na consulta de pagamentos: {res.text}")
+        if not res.text:
+            return []
+
+        pagamentos = res.json().get("content",{}).get("paymentsCreditOrders") or []
+        return [PagamentoOc.deJson(pagamento) for pagamento in pagamentos]
 
     @AutenticacaoService.accessToken
-    def consultarPagamentosId(self,companyNumber:int,paymentId:str,ambiente:Literal['trn', 'prd']=None) -> dict:
+    def consultarPagamentosId(self,companyNumber:int,paymentId:str,ambiente:Literal['trn', 'prd'] | None=None) -> Json:
 
         """
             Consulta pagamentos por ID na API Rede
@@ -204,68 +197,41 @@ class VendasService(AutenticacaoService):
                     discountAmount                          desconto (taxa)
                     originalAmount, originalNetAmount,
                     originalDiscountAmount, valueChange     valores originais e se houve ajuste
+
+            Retorno: JSON da API Rede, sem conversão (o formato da resposta não foi confirmado);
+                     {"message": ...} se a consulta não retornar dados
         """
 
-        data:dict={}
-        url:str=''
-        header:dict={}
-        res:requests.Response=None
-
-        url=self.validarAmbienteVendas(ambiente=ambiente)
+        url:str = self.validarAmbienteVendas(ambiente=ambiente)
         url+=f'/v1/payments/{companyNumber}/{paymentId}'
-
-        header={
-            "Authorization": f"Bearer {self.token}",
-            "Content-Type": "application/json"
-        }
 
         try:
             res = requests.get(
                 url=url,
-                headers=header
+                headers=self.montarHeader()
             )
         except Exception as e:
             raise ConnectionError(f"Erro na consulta de pagamentos por ID: {e}")
-        finally:
-            if res.ok and res.text:
-                data = res.json()
-            elif res.ok and not res.text:
-                data = {
-                    "message": f"A consulta não retornou dados. ID Pagamento: {paymentId}"
-                }
-            else:
-                raise ConnectionError(f"Erro {res.status_code} na consulta de pagamentos por ID: {res.text}")
-        
-        return data
+
+        if not res.ok:
+            raise ConnectionError(f"Erro {res.status_code} na consulta de pagamentos por ID: {res.text}")
+        if not res.text:
+            return { "message": f"A consulta não retornou dados. ID Pagamento: {paymentId}" }
+        return res.json()
     
-    def formatarPayloadConsultaVendasParceladas(self,dadosVendas:dict=None) -> list[dict]:
+    def formatarPayloadConsultaVendasParceladas(self,parcelas:list[Parcela] | None=None) -> list[ParcelaResumo]:
         """
             Simplifica as parcelas retornadas por consultarVendasParceladas.
 
             Parametros:
-                dadosVendas?: retorno da API. Se não informado, usa as parcelas da
-                              última consulta (self.dados_vendas_parceladas)
+                parcelas?: parcelas a simplificar. Se não informado, usa as parcelas da
+                           última consulta (self.dados_vendas_parceladas)
 
             Retorno:
-                list[dict] com amount, brand, expirationDate (DD/MM/AAAA),
-                installmentNumber, mdrAmount, mdrFee, netAmount
-                [] em caso de erro
+                amount, brand, expirationDate (DD/MM/AAAA), installmentNumber,
+                mdrAmount, mdrFee, netAmount de cada parcela
         """
-        
-        vendas:list[dict] = dadosVendas.get("content",{}).get("installments",[]) if dadosVendas else self.dados_vendas_parceladas
-        try:            
-            return [
-                {
-                    "amount": item['amountInfo'].get("amount"),
-                    "brand": item.get("brand"),
-                    "expirationDate": datetime.strptime(item.get("expirationDate"), '%Y-%m-%d').strftime('%d/%m/%Y'),
-                    "installmentNumber": item.get("installmentNumber"),
-                    "mdrAmount": item.get("mdrAmount"),
-                    "mdrFee": item.get("mdrFee"),
-                    "netAmount": item['amountInfo'].get("netAmount")
-                }
-                for i, item in enumerate(vendas)
-            ]
-        except Exception as e:
-            logger.error(f"Erro ao formatar payload de vendas parceladas: {e}")
-            return []
+
+        if parcelas is None:
+            parcelas = self.dados_vendas_parceladas
+        return [ParcelaResumo.deParcela(parcela) for parcela in parcelas]

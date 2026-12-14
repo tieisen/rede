@@ -1,16 +1,17 @@
 import os
-from typing import Literal
+from typing import Any, Literal
 from datetime import date
 from dotenv import load_dotenv
 from fastapi import APIRouter, HTTPException, Response, status, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, model_validator
+from src.rede.models import InfoApi, Json, PagamentoOc, Parcela, RetornoRegistro, RetornoRotina, TokenRede
 from src.rede.services.rede.autenticacao import AutenticacaoService
 from src.rede.services.rede.vendas import VendasService
 from src.rede.services.rotina import RotinaService
 load_dotenv()
 
-COMPANY_NUMBER_LIST = [int(x) for x in os.getenv("COMPANY_NUMBER_LIST", "").split(",") if x.isdigit()]
+COMPANY_NUMBER_LIST:list[int] = [int(x) for x in os.getenv("COMPANY_NUMBER_LIST", "").split(",") if x.isdigit()]
 
 # ==========================================
 #                  MODELS
@@ -25,7 +26,7 @@ class LinkPagamentoModel(BaseModel):
     ambiente: Literal['trn', 'prd']
     paymentLinkId:str
     companyNumber:str
-    body:dict
+    body:dict[str, Any]
 
     @model_validator(mode="after")
     def validar_companynumber(cls, model):
@@ -40,7 +41,7 @@ class LinkPagamentoModel(BaseModel):
 class VendasModel(BaseModel):
     ambiente:Literal['trn', 'prd']
     companyNumber:int
-    nsu:int=None
+    nsu:int | None=None
     startDate:date
     endDate:date
     
@@ -78,7 +79,7 @@ class RotinaVendaModel(BaseModel):
     companyNumber:int
     startDate:date
     endDate:date
-    nsu:int=None
+    nsu:int | None=None
     
     @model_validator(mode="after")
     def validar_periodo(cls, model):
@@ -143,7 +144,7 @@ class VendasPgtoId(BaseModel):
 router = APIRouter()
 security = HTTPBearer()
 
-def validar_token(credentials: HTTPAuthorizationCredentials = Depends(security)):
+def validar_token(credentials: HTTPAuthorizationCredentials = Depends(security)) -> str:
     """
         Dependência de autenticação das rotas /vendas.
 
@@ -162,19 +163,19 @@ def validar_token(credentials: HTTPAuthorizationCredentials = Depends(security))
 # ==========================================
 
 @router.get("/info", status_code=status.HTTP_200_OK)
-def info():
+def info() -> InfoApi:
     """
         Health check da API.
     """
 
-    return {
-        "status": "API is running",
-        "health": "API is healthy",
-        "version": "1.0.0"
-    }
+    return InfoApi(
+        status="API is running",
+        health="API is healthy",
+        version="1.0.0"
+    )
 
 @router.post("/auth/login", status_code=status.HTTP_200_OK)
-def logar(body:AutenticacaoModel) -> dict:
+def logar(body:AutenticacaoModel) -> TokenRede:
     """
         Endpoint para gerar um token de acesso na API Rede.
 
@@ -185,35 +186,30 @@ def logar(body:AutenticacaoModel) -> dict:
         *BASIC_CLIENT_SP do .env tem prioridade sobre o auth informado*
     """
 
-    res:dict={}
     auth = AutenticacaoService(
         ambiente=body.ambiente,
         pacote=body.pacote,
         auth=body.auth
     )
     try:
-        res = auth.logar()
+        return auth.logar()
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
-    finally:
-        pass
-    return res
 
 @router.post("/vendas/consulta-parcelas", status_code=status.HTTP_200_OK)
-def consultaParcelas(body:VendasModel, token:str=Depends(validar_token)) -> dict:
+def consultaParcelas(body:VendasModel, token:str=Depends(validar_token)) -> list[Parcela]:
     
     """
         Endpoint para consultar parcelas no Itaú
         
         companyNumber:int
-        nsu:int=None
+        nsu:int | None=None
         startDate:date
         endDate:date
         
         *Não é utilizado*
     """
     
-    res:dict={}
     vendas = VendasService()
     try:
         res = vendas.consultarVendasParceladas(
@@ -230,20 +226,19 @@ def consultaParcelas(body:VendasModel, token:str=Depends(validar_token)) -> dict
     return res
 
 @router.post("/vendas/consulta-pgto-oc", status_code=status.HTTP_200_OK)
-def consultaPagamentosPorOc(body:VendasModel, token:str=Depends(validar_token)) -> dict:
+def consultaPagamentosPorOc(body:VendasModel, token:str=Depends(validar_token)) -> list[PagamentoOc]:
     
     """
         Endpoint para buscar um pagamento no Itaú. 
             
         companyNumber:int
-        nsu:int=None
+        nsu:int | None=None
         startDate:date
         endDate:date
             
         *Não é utilizado"
     """
     
-    res:dict={}
     vendas = VendasService()        
     try:
         res = vendas.consultarPagamentosOc(
@@ -259,7 +254,7 @@ def consultaPagamentosPorOc(body:VendasModel, token:str=Depends(validar_token)) 
     return res
 
 @router.post("/vendas/consulta-pgto-id", status_code=status.HTTP_200_OK)
-def consultaPagamentosPorId(body:VendasPgtoId, token: str = Depends(validar_token)) -> dict:
+def consultaPagamentosPorId(body:VendasPgtoId, token: str = Depends(validar_token)) -> Json:
 
     """
         Endpoint para buscar um pagamento no Itaú por paymentId. 
@@ -270,7 +265,6 @@ def consultaPagamentosPorId(body:VendasPgtoId, token: str = Depends(validar_toke
         *Não é utilizado"
     """
     
-    res:dict={}
     vendas = VendasService()        
     try:
         res = vendas.consultarPagamentosId(
@@ -285,35 +279,35 @@ def consultaPagamentosPorId(body:VendasPgtoId, token: str = Depends(validar_toke
     return res
 
 @router.post("/rotina/registra-pagamento", status_code=status.HTTP_200_OK)
-def registraPagamento(body:RotinaVendaModel) -> dict:
+def registraPagamento(body:RotinaVendaModel) -> RetornoRegistro:
     
     """
         Endpoint utilizado pelo botão de ação vincular pagamento da tela Pagamentos REDE
     """
     
-    res:dict={}   
-    rotina = RotinaService() 
+    res:RetornoRegistro
+    rotina = RotinaService()
     try:        
         res = rotina.registrarDadosPagamento(
             companyNumber=body.companyNumber,
             dataVendas=body.startDate,
             nsu=body.nsu
         )
-        if not res.get('sucesso'):
-            raise Exception(res.get('mensagem', 'Falha ao registrar dados de pagamento.'))
+        if not res.sucesso:
+            raise Exception(res.mensagem or 'Falha ao registrar dados de pagamento.')
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
     finally:
         pass
     return res
 
-@router.post("/rotina/atualiza-pagamento", status_code=status.HTTP_200_OK)
-def atualizaPagamento(body:RotinaPagamentoModel) -> dict:
+@router.post("/rotina/atualiza-pagamento", status_code=status.HTTP_200_OK, response_model=RetornoRotina)
+def atualizaPagamento(body:RotinaPagamentoModel) -> RetornoRotina | Response:
     """
         Endpoint utilizado pelo botão de ação de atualizar pagamento da tela Pagamentos REDE
     """
     
-    res:dict={}
+    res:RetornoRotina
     rotina = RotinaService()
     try:        
         res = rotina.atualizarDadosPagamento(
@@ -321,10 +315,10 @@ def atualizaPagamento(body:RotinaPagamentoModel) -> dict:
             startDate=body.startDate,
             endDate=body.endDate
         )
-        if res.get('sucesso') and res.get('mensagem'):
+        if res.sucesso and res.mensagem:
             return Response(status_code=status.HTTP_204_NO_CONTENT)
-        if not res.get('sucesso'):
-            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=res.get('mensagem', 'Falha ao atualizar dados financeiro.'))
+        if not res.sucesso:
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=res.mensagem or 'Falha ao atualizar dados financeiro.')
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
     finally:

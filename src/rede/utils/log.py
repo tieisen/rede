@@ -20,7 +20,7 @@ def buscar_path() -> str:
         pass
     return path_atual
 
-def set_logger(name:str) -> logging:
+def set_logger(name:str) -> logging.Logger:
     """
     Configura o logger.
         :param name: nome da função que está sendo executada
