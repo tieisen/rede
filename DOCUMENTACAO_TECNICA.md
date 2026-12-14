@@ -309,11 +309,10 @@ Responsavel pela autenticacao na Rede e pelo cache do token no banco local.
 | --- | --- |
 | `__init__(ambiente='prd', pacote='vendas', auth='')` | Inicializa contexto de autenticacao Rede |
 | `converterBase64(texto)` | Converte credencial para Base64 |
-| `validarAmbienteAuth()` | Resolve URL e header Basic conforme `ambiente` e `pacote` |
-| `calcularExpiracao(dados)` | Calcula `request_time` e `expire_time` a partir de `expires_in` |
-| `logar()` | Executa `POST` OAuth com `grant_type=client_credentials` |
+| `validarAmbienteAuth()` | Resolve URL e header Basic conforme `ambiente` e `pacote`; retorna `AmbienteAuth` |
+| `logar()` | Executa `POST` OAuth com `grant_type=client_credentials`; retorna `TokenRede` com `request_time` e `expire_time` |
 | `salvarToken(dadosToken)` | Persiste token Rede no SQLite |
-| `carregarToken()` | Busca token Rede no SQLite |
+| `carregarToken()` | Busca token Rede no SQLite; retorna `TokenSalvo` ou `None` |
 | `validarToken()` | Verifica token local e expiracao |
 | `atualizarToken()` | Gera novo token e persiste |
 | `autenticar()` | Reutiliza token valido ou renova |
@@ -338,10 +337,11 @@ Especializacao para API de vendas e pagamentos da Rede.
 | Metodo | Descricao |
 | --- | --- |
 | `validarAmbienteVendas(ambiente)` | Retorna URL base da API de vendas conforme ambiente |
-| `consultarVendasParceladas(companyNumber, startDate, endDate, nsu, ambiente)` | Consulta parcelas por periodo ou por NSU |
-| `consultarPagamentosOc(companyNumber, startDate, endDate, ambiente)` | Consulta pagamentos por ordem de credito |
-| `consultarPagamentosId(companyNumber, paymentId, ambiente)` | Consulta pagamento por ID |
-| `formatarPayloadConsultaVendasParceladas(dadosVendas)` | Converte parcelas da Rede para lista simplificada |
+| `montarHeader()` | Monta o header das consultas com o token atual |
+| `consultarVendasParceladas(companyNumber, startDate, endDate, nsu, ambiente)` | Consulta parcelas por periodo ou por NSU; retorna `list[Parcela]` (`[]` quando a Rede responde `204`) |
+| `consultarPagamentosOc(companyNumber, startDate, endDate, ambiente)` | Consulta pagamentos por ordem de credito; retorna `list[PagamentoOc]` (`[]` sem dados) |
+| `consultarPagamentosId(companyNumber, paymentId, ambiente)` | Consulta pagamento por ID; retorna o JSON da Rede sem conversao |
+| `formatarPayloadConsultaVendasParceladas(parcelas)` | Converte parcelas para `list[ParcelaResumo]` |
 
 ### `src/rede/services/sankhya.py`
 
@@ -357,8 +357,8 @@ Responsavel pela autenticacao Sankhya e cache do token local.
 | --- | --- |
 | `__init__()` | Carrega URL, token de integracao e app id |
 | `salvarToken(dadosToken)` | Persiste token Sankhya no SQLite |
-| `carregarToken()` | Recupera token Sankhya local |
-| `logar()` | Chama endpoint Sankhya de autenticacao |
+| `carregarToken()` | Recupera token Sankhya local; retorna `TokenSalvo` ou `None` |
+| `logar()` | Chama endpoint Sankhya de autenticacao; retorna `TokenSankhya` ou `None` |
 | `validarToken()` | Valida token local e expiracao |
 | `atualizarToken()` | Renova token Sankhya |
 | `autenticar()` | Reutiliza ou renova token |
@@ -370,9 +370,8 @@ Servico para consultar e atualizar a entidade `Financeiro` do Sankhya.
 
 | Metodo | Descricao |
 | --- | --- |
-| `formatarRetorno(res)` | Normaliza diferentes formatos de retorno Sankhya |
-| `buscar(saleSummaryNumber, lista)` | Busca registros financeiros por numero de resumo de venda |
-| `atualizar(payload)` | Atualiza campos adicionais na entidade `Financeiro` |
+| `buscar(saleSummaryNumber, lista)` | Busca titulos por numero de resumo de venda; retorna `list[TituloFinanceiro]` |
+| `atualizar(payload)` | Atualiza campos adicionais na entidade `Financeiro` a partir de `list[RegistroDataset]` |
 | `formatarPayloadVenda(companyNumber, dadosRede, dadosFinanceiro)` | Monta payload de atualizacao de venda |
 | `formatarPayloadPagamento(dadosPagamento, dadosFinanceiro)` | Monta payload de atualizacao de dados de pagamento |
 
@@ -396,10 +395,12 @@ Servico para consultar e atualizar a entidade customizada `AD_REDEPAGAMENTO`.
 
 | Metodo | Descricao |
 | --- | --- |
-| `formatarRetorno(res)` | Normaliza retornos Sankhya |
-| `formatarPayloadRegistro(dadosRede, dadosSankhya)` | Monta payload inicial de registro de parcelas |
-| `formatarPayloadPagamento(dadosPagamento, dadosFinanceiro)` | Monta payload de atualizacao de pagamento |
-| `buscar(saleSummaryNumber, nsu, lista_saleSummaryNumber, lista_nsu)` | Busca registros de pagamento por criterios individuais ou listas |
+| `formatarPayloadRegistro(dadosRede, dadosSankhya)` | Monta payload inicial de registro de parcelas (`list[Parcela]` + `list[LinhaParcela]`) |
+| `formatarPayloadPagamento(dadosPagamento, dadosFinanceiro)` | Cruza `list[PagamentoOc]` com `list[RegistroPagamento]` e guarda `list[RegistroDataset]` em `payload_pagamento` |
+| `montarCriterio(saleSummaryNumber, nsu, lista_saleSummaryNumber, lista_nsu)` | Monta o `Criterio` do `loadRecords` pelo primeiro criterio informado |
+| `consultarPagina(criterio, pagina)` | Consulta uma pagina de `AD_REDEPAGAMENTO` |
+| `buscar(saleSummaryNumber, nsu, lista_saleSummaryNumber, lista_nsu)` | Busca registros por criterios individuais ou listas, percorrendo todas as paginas; retorna `list[RegistroPagamento]` |
+| `salvar(registros, acao)` | Grava registros via `DatasetSP.save` (usado por `enviar` e `atualizar`) |
 | `enviar(payload)` | Envia registros para `AD_REDEPAGAMENTO` |
 | `atualizar(payload)` | Atualiza registros em `AD_REDEPAGAMENTO` |
 
@@ -414,6 +415,32 @@ Campos usados em `PagamentoService`:
 - `PAYMENTDATE`
 - `PAYMENTID`
 
+#### Modulo `src/rede/services/sankhya/retorno.py`
+
+Funcoes compartilhadas por `PagamentoService` e `FinanceiroService`.
+
+| Funcao | Descricao |
+| --- | --- |
+| `formatarRetorno(res)` | Converte respostas de `executeQuery`, `loadView` e `loadRecords` em linhas com as colunas em minusculo |
+| `possuiMaisPaginas(res)` | Indica se o `loadRecords` retornou `hasMoreResult` |
+| `montarPayloadSave(entidade, campos, registros)` | Monta o payload do `DatasetSP.save` a partir de `list[RegistroDataset]` |
+
+### `src/rede/models/`
+
+#### Visao geral
+
+Classes de dados (`@dataclass`) trocadas entre services, rotina e rotas. As respostas das APIs sao convertidas nessas classes logo apos a chamada (metodos `deJson`/`deLinha`); dicionarios ficam restritos ao JSON enviado/recebido.
+
+| Modulo | Classes |
+| --- | --- |
+| `conversao.py` | Alias `Json` e funcoes de conversao (`paraInt`, `paraFloat`, `paraDataRede`, `paraDataSankhya`, `formatarDataSankhya`) |
+| `rede.py` | `AmbienteAuth`, `TokenRede`, `InfoValor`, `Parcela`, `ParcelaResumo`, `PagamentoOc` |
+| `sankhya.py` | `TokenSankhya`, `Criterio`, `RegistroDataset`, `RegistroPagamento`, `LinhaParcela`, `TituloFinanceiro` |
+| `rotina.py` | `RetornoRotina`, `RetornoRegistro`, `InfoApi` |
+| `token.py` | `TokenSalvo` |
+
+`RegistroDataset` guarda os valores pelo nome do campo; `paraJson(campos)` converte o nome na posicao do campo em `fields`, como exige o `DatasetSP.save`.
+
 ### `src/rede/services/rotina.py`
 
 #### Visao geral
@@ -425,8 +452,8 @@ Modulo de orquestracao entre Rede e Sankhya.
 | Metodo | Descricao |
 | --- | --- |
 | `__init__()` | Instancia `PagamentoService` e `VendasService` |
-| `registrarDadosPagamento(companyNumber, dataVendas, nsu)` | Consulta parcelas na Rede e formata retorno para registro |
-| `atualizarDadosPagamento(companyNumber, startDate, endDate)` | Consulta pagamentos na Rede, busca registros Sankhya e atualiza pagamento |
+| `registrarDadosPagamento(companyNumber, dataVendas, nsu)` | Consulta parcelas na Rede e formata retorno para registro; retorna `RetornoRegistro` |
+| `atualizarDadosPagamento(companyNumber, startDate, endDate)` | Consulta pagamentos na Rede, busca registros Sankhya e atualiza pagamento; retorna `RetornoRotina` |
 
 ### `src/rede/services/scheduler.py`
 
@@ -530,7 +557,7 @@ Estas rotas usam `validar_token`, que verifica apenas a presenca de `Authorizati
 2. `src.rede.services.rede.AutenticacaoService` valida ambiente e pacote.
 3. Credencial e convertida para Base64.
 4. A API Rede recebe `POST` com `grant_type=client_credentials`.
-5. A resposta recebe `request_time` e `expire_time`.
+5. A resposta e convertida em `TokenRede`, com `request_time` e `expire_time`.
 6. Quando usado pelo decorator, o token e salvo/recuperado da tabela `tokens`.
 
 ### Consulta de vendas parceladas
@@ -539,14 +566,14 @@ Estas rotas usam `validar_token`, que verifica apenas a presenca de `Authorizati
 2. O Bearer token da chamada HTTP e validado quanto a presenca.
 3. `VendasService.consultarVendasParceladas` autentica na Rede via decorator.
 4. A URL e montada por NSU ou por periodo.
-5. Respostas `200` retornam JSON; `204` retornam mensagem de ausencia de dados.
+5. Respostas `200` sao convertidas em `list[Parcela]`; `204` retorna lista vazia.
 
 ### Consulta de pagamentos por ordem de credito
 
 1. Endpoint recebe `VendasModel`.
 2. `VendasService.consultarPagamentosOc` consulta `/v1/payments/credit-orders`.
-3. Retorno com corpo e convertido em JSON.
-4. Retorno OK sem corpo gera mensagem de ausencia de dados.
+3. Retorno com corpo e convertido em `list[PagamentoOc]`.
+4. Retorno OK sem corpo ou sem pagamentos gera lista vazia.
 
 ### Atualizacao de dados de pagamento no Sankhya
 
@@ -618,6 +645,13 @@ rede/
 |       |   |-- __init__.py
 |       |   |-- database.py
 |       |   `-- models.py
+|       |-- models/
+|       |   |-- __init__.py
+|       |   |-- conversao.py
+|       |   |-- rede.py
+|       |   |-- rotina.py
+|       |   |-- sankhya.py
+|       |   `-- token.py
 |       |-- services/
 |       |   |-- __init__.py
 |       |   |-- rede.py
@@ -648,6 +682,7 @@ rede/
 | `src/rede/main.py` | Execucao Uvicorn |
 | `src/rede/controllers/api.py` | Modelos Pydantic, validacoes e rotas |
 | `src/rede/database/` | Configuracao e modelos do banco local |
+| `src/rede/models/` | Classes de dados (`@dataclass`) usadas entre services e rotas |
 | `src/rede/services/` | Regras de negocio e integracoes externas |
 | `src/rede/utils/log.py` | Logging |
 | `venv/` | Ambiente virtual local |

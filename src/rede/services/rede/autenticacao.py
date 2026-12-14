@@ -1,13 +1,16 @@
 import os, base64, requests
-from typing import Literal
+from typing import Callable, Literal, TypeVar
 from functools import wraps
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from dotenv import load_dotenv
+from src.rede.models import AmbienteAuth, TokenRede, TokenSalvo
 from src.rede.utils.log import set_logger
 from src.rede.services.token import TokenService
 from src.rede.database.database import get_session
 logger = set_logger(__name__)
 load_dotenv()
+
+Retorno = TypeVar('Retorno')
 
 class AutenticacaoService:
 
@@ -21,12 +24,12 @@ class AutenticacaoService:
             Gera Exception se PATH_TOKEN_REDE ou a credencial não estiverem configurados.
         """
 
-        self.sistema = 'rede'
-        self.ambiente = ambiente
-        self.pacote = pacote
-        self.auth = os.getenv('BASIC_CLIENT_SP',auth)
-        self.caminho_arquivo_token = os.getenv("PATH_TOKEN_REDE", "")
-        self.token = None
+        self.sistema:str = 'rede'
+        self.ambiente:Literal['trn', 'prd'] = ambiente
+        self.pacote:Literal['pgto', 'vendas'] = pacote
+        self.auth:str = os.getenv('BASIC_CLIENT_SP',auth)
+        self.caminho_arquivo_token:str = os.getenv("PATH_TOKEN_REDE", "")
+        self.token:str | None = None
 
         if not all([self.caminho_arquivo_token, self.auth]):
             logger.critical("Variáveis de ambiente não configuradas corretamente para REDE.")
@@ -42,185 +45,123 @@ class AutenticacaoService:
             Retorno: texto em base64 ou '' em caso de erro
         """
 
-        base64_bytes = b""
-        base64_string = ""
         try:
-            assert isinstance(texto,str)
-            texto_bytes = texto.encode("utf-8")
-            base64_bytes = base64.b64encode(texto_bytes)
-            base64_string = base64_bytes.decode("utf-8")
+            return base64.b64encode(texto.encode("utf-8")).decode("utf-8")
         except Exception as e:
             logger.error(f"Erro ao converter para base64: {e}")
-        finally:
-            pass            
-        return base64_string
+            return ""
 
-    def validarAmbienteAuth(self) -> dict:
+    def validarAmbienteAuth(self) -> AmbienteAuth | None:
         """
             Monta o header Authorization e a URL de autenticação conforme pacote e ambiente.
 
-            Retorno:
-                {"authorization": "Basic ...", "url": URL_AUTH_*}
-                {} em caso de erro
+            Retorno: AmbienteAuth ou None em caso de erro
         """
 
-        dados_ambiente:dict={}
-        ambientes_validos = ['trn','prd']
-        pacotes_validos = ['pgto','vendas']
+        urls:dict[tuple[str, str], str] = {
+            ('pgto', 'trn'): 'URL_AUTH_PT',
+            ('pgto', 'prd'): 'URL_AUTH_PP',
+            ('vendas', 'trn'): 'URL_AUTH_ST',
+            ('vendas', 'prd'): 'URL_AUTH_SP'
+        }
 
         try:
-            assert isinstance(self.ambiente,str)
-            assert isinstance(self.pacote,str)
-            assert isinstance(self.auth,str)
-
-            if self.ambiente not in ambientes_validos:
-                raise ValueError(f"Ambiente inválido. Escolha entre {ambientes_validos}")        
-            if self.pacote not in pacotes_validos:
-                raise ValueError(f"Pacote inválido. Escolha entre {pacotes_validos}")
+            if self.ambiente not in ['trn','prd']:
+                raise ValueError("Ambiente inválido. Escolha entre ['trn', 'prd']")
+            if self.pacote not in ['pgto','vendas']:
+                raise ValueError("Pacote inválido. Escolha entre ['pgto', 'vendas']")
             if not self.auth:
                 raise ValueError("Parâmetro auth não informado")
-            
-            match (self.pacote, self.ambiente):
-                case ('pgto', 'trn'):
-                    dados_ambiente['authorization']=f"Basic {self.converterBase64(self.auth)}"
-                    dados_ambiente['url']=os.getenv('URL_AUTH_PT')
-                case ('pgto', 'prd'):
-                    dados_ambiente['authorization']=f"Basic {self.converterBase64(self.auth)}"
-                    dados_ambiente['url']=os.getenv('URL_AUTH_PP')
-                    pass                
-                case ('vendas', 'trn'):
-                    dados_ambiente['authorization']=f"Basic {self.converterBase64(self.auth)}"
-                    dados_ambiente['url']=os.getenv('URL_AUTH_ST')
-                case ('vendas', 'prd'):
-                    dados_ambiente['authorization']=f"Basic {self.converterBase64(self.auth)}"
-                    dados_ambiente['url']=os.getenv('URL_AUTH_SP')
-                case _:
-                    raise ValueError("Erro ao validar ambiente: combinação de pacote e ambiente desconhecida")
+
+            return AmbienteAuth(
+                authorization=f"Basic {self.converterBase64(self.auth)}",
+                url=os.getenv(urls[(self.pacote, self.ambiente)], '')
+            )
         except Exception as e:
             logger.error(f"Erro ao validar ambiente: {e}")
+            return None
 
-        return dados_ambiente
-
-    def calcularExpiracao(self,dados:dict) -> bool:
-        """
-            Acrescenta ao retorno da autenticação os campos request_time e expire_time
-            (AAAA-MM-DD HH:MM:SS), calculados a partir de expires_in.
-
-            Parametros:
-                dados: retorno da autenticação (alterado no próprio dict)
-
-            Retorno: True se calculou, False em caso de erro
-        """
-
-        try:
-            assert isinstance(dados,dict)
-            assert 'expires_in' in dados
-            assert isinstance(dados.get('expires_in'),int)
-            request_time = datetime.now()
-            expire_time = request_time + timedelta(seconds=dados.get('expires_in'))
-            dados['request_time'] = request_time.strftime("%Y-%m-%d %H:%M:%S")
-            dados['expire_time'] = expire_time.strftime("%Y-%m-%d %H:%M:%S")
-        except Exception as e:
-            logger.error(f"Erro ao calcular expiração do token: {e}")
-            return False
-        finally:
-            pass
-        return True
-
-    def logar(self) -> dict:
+    def logar(self) -> TokenRede:
         """
             Solicita um novo token na API Rede (OAuth2 client_credentials).
 
-            Retorno:
-                access_token, expires_in, ... + request_time e expire_time
+            Retorno: TokenRede, com request_time e expire_time calculados
 
             Gera ConnectionError se a API retornar erro.
         """
-        
-        self.dados_ambiente = self.validarAmbienteAuth()
-        res:requests.Response=None
-        dados:dict={}
-        header:dict={}
-        body:dict={}
+
+        ambiente:AmbienteAuth | None = self.validarAmbienteAuth()
+        if not ambiente:
+            raise ValueError("Não foi possível validar o ambiente")
 
         try:
-            assert isinstance(self.dados_ambiente,dict)
-            if not self.dados_ambiente:
-                raise ValueError("Não foi possível validar o ambiente")
-            
-            if not self.dados_ambiente:
-                raise ValueError("Não foi possível validar o ambiente")
-            
-            header={
-                "Authorization": self.dados_ambiente.get('authorization'),
-                "Content-Type": "application/x-www-form-urlencoded"
-            }
-
-            body={
-                "grant_type":"client_credentials"
-            }
-            
             res = requests.post(
-                url=self.dados_ambiente.get('url'),
-                headers=header,
-                data=body
+                url=ambiente.url,
+                headers={
+                    "Authorization": ambiente.authorization,
+                    "Content-Type": "application/x-www-form-urlencoded"
+                },
+                data={
+                    "grant_type":"client_credentials"
+                }
             )
         except Exception as e:
             logger.error(f"Erro na requisição do token: {e}")
-        finally:
-            if res and res.ok:
-                dados = res.json()
-                self.calcularExpiracao(dados=dados)
-            else:           
-                raise ConnectionError(f"Erro {res.status_code}: {res.text}")
-        return dados
+            raise ConnectionError(f"Erro na requisição do token: {e}")
 
-    def salvarToken(self, dadosToken: dict) -> bool:
+        if not res.ok:
+            raise ConnectionError(f"Erro {res.status_code}: {res.text}")
+
+        return TokenRede.deJson(res.json())
+
+    def salvarToken(self, dadosToken:TokenRede) -> bool:
         """
-        Salva o token no banco de dados.            
-            :param token: token a ser salvo.
+            Salva o token no banco, com expiração 60s antes de expire_time.
+
+            Parametros:
+                dadosToken: retorno de logar
+
+            Retorno: True se salvou
         """
 
         status:bool = False
-        token:str = dadosToken.get('access_token')
-        expire_date:datetime = datetime.strptime(dadosToken.get('expire_time',''), "%Y-%m-%d %H:%M:%S")
-        expire_date_ajustado = expire_date - timedelta(seconds=60)
-        
+        expire_date_ajustado:datetime = dadosToken.expire_time - timedelta(seconds=60)
+
         with get_session() as session:
             token_servicedb = TokenService(db=session)
-            try:            
+            try:
                 token_servicedb.salvarToken(
                     sistema=self.sistema,
-                    accessToken=token,
+                    accessToken=dadosToken.access_token,
                     expiresAt=expire_date_ajustado
                 )
                 status = True
             except Exception as e:
                 logger.error(f"Erro ao salvar o token no banco de dados: {e}")
-            finally:
-                session.close()
         return status
-    
-    def carregarToken(self) -> dict:
+
+    def carregarToken(self) -> TokenSalvo | None:
         """
-        Carrega o token do banco de dados.
-            :return dict: token carregado.
+            Carrega o token da Rede salvo no banco.
+
+            Retorno: token salvo ou None se não existir
         """
-        token:dict = {}
+
         with get_session() as session:
             token_servicedb = TokenService(db=session)
             try:
-                token = token_servicedb.obterToken(sistema=self.sistema)
-                if token:
-                    return token.__dict__
-                else:
-                    logger.warning("Token não encontrado no banco de dados.")                    
+                token_db = token_servicedb.obterToken(sistema=self.sistema)
+                if token_db:
+                    return TokenSalvo(
+                        sistema=token_db.sistema,
+                        access_token=token_db.access_token,
+                        expires_at=token_db.expires_at
+                    )
+                logger.warning("Token não encontrado no banco de dados.")
             except Exception as e:
                 logger.error(f"Erro ao buscar o token no banco de dados: {e}")
-            finally:
-                session.close()
-        return token
-    
+        return None
+
     def validarToken(self) -> bool:
         """
             Carrega o token salvo no banco e verifica se ainda é válido.
@@ -229,44 +170,34 @@ class AutenticacaoService:
             Retorno: True se o token existe e não expirou
         """
 
-        status:bool = False
-        self.token:str = ''
+        self.token = ''
         agora:datetime = datetime.now().replace(microsecond=0)
-        expiracao_token:datetime = None        
-        dados_token:dict = self.carregarToken()
+        dados_token:TokenSalvo | None = self.carregarToken()
 
         if not dados_token:
-            logger.error(f"Dados do token não encontrado")
-            return status
-        
-        expiracao_token = dados_token.get('expires_at').replace(microsecond=0) if dados_token.get('expires_at') else None
-        self.token = dados_token.get('access_token')        
-        
-        if (not self.token) or (not expiracao_token):
-            logger.error(f"Token não encontrado")
-            return status
+            logger.error("Dados do token não encontrado")
+            return False
 
-        if expiracao_token <= agora:
-            return status
-        
-        status = True
-        return status
-    
-    def atualizarToken(self) -> bool:        
+        self.token = dados_token.access_token
+
+        if (not self.token) or (not dados_token.expires_at):
+            logger.error("Token não encontrado")
+            return False
+
+        return dados_token.expires_at.replace(microsecond=0) > agora
+
+    def atualizarToken(self) -> bool:
         """
             Gera um novo token na API Rede e salva no banco.
 
             Retorno: True se salvou
         """
 
-        status:bool = False
-        dados_token:dict = self.logar()
-        if dados_token:
-            self.token = dados_token.get('access_token', '')
-            status = self.salvarToken(dados_token)            
-        return status    
+        dados_token:TokenRede = self.logar()
+        self.token = dados_token.access_token
+        return self.salvarToken(dados_token)
 
-    def autenticar(self) -> str:
+    def autenticar(self) -> str | None:
         """
             Retorna um token válido: usa o salvo no banco ou gera um novo se expirou.
 
@@ -276,20 +207,20 @@ class AutenticacaoService:
         if not self.validarToken():
             self.atualizarToken()
         return self.token
-    
-    def accessToken(func):
+
+    def accessToken(func:Callable[..., Retorno]) -> Callable[..., Retorno]:
         """
         Executa rotina de autenticacao
             :param func: função que recebe o decorador
-        """        
+        """
         @wraps(func)
-        def wrapper(self, *args, **kwargs):
-            try:        
-                token = AutenticacaoService().autenticar()                
+        def wrapper(self, *args, **kwargs) -> Retorno:
+            try:
+                token = AutenticacaoService().autenticar()
                 self.token = token
                 if not self.token:
                     raise ValueError("Não foi possível autenticar.")
                 return func(self, *args, **kwargs)
             finally:
                 self.token = None
-        return wrapper     
+        return wrapper

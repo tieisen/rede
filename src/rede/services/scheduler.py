@@ -2,6 +2,7 @@ import os
 from datetime import date, timedelta
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.executors.pool import ThreadPoolExecutor
+from src.rede.models import RetornoRotina
 from src.rede.services.rotina import RotinaService
 from src.rede.utils.log import set_logger
 from dotenv import load_dotenv
@@ -16,9 +17,9 @@ class SchedulerService:
             Cria o serviço sem agendador. Ele é montado em inicializarTarefas.
         """
 
-        self.scheduler = None
+        self.scheduler:BackgroundScheduler | None = None
 
-    def startScheduler(self):
+    def startScheduler(self) -> None:
         """
             Registra os jobs e inicia o agendador em segundo plano.
         """
@@ -27,7 +28,7 @@ class SchedulerService:
         self.scheduler.start()
         logger.info("APScheduler iniciado. O job 'atualizar_dados_pagamento' será executado diariamente à 01:00.")
 
-    def stopScheduler(self):
+    def stopScheduler(self) -> None:
         """
             Encerra o agendador sem esperar os jobs em execução.
         """
@@ -36,20 +37,20 @@ class SchedulerService:
             self.scheduler.shutdown(wait=False)
             logger.info("APScheduler encerrado.")
 
-    def jobAtualizarDadosPagamento(self):
+    def jobAtualizarDadosPagamento(self) -> bool | None:
         """
         Job que executa a rotina de atualização de dados de pagamento da Rede.
         Busca os pagamentos do dia anterior para as empresas configuradas.
         """
         logger.info("Iniciando job de atualização de dados de pagamento.")
         
-        company_numbers_str = os.getenv("COMPANY_NUMBER_LIST")
+        company_numbers_str:str | None = os.getenv("COMPANY_NUMBER_LIST")
         if not company_numbers_str:
             logger.error("Variável de ambiente COMPANY_NUMBER_LIST não configurada. O job não será executado.")
             return
 
         try:
-            company_numbers = [int(cn.strip()) for cn in company_numbers_str.split(',')]
+            company_numbers:list[int] = [int(cn.strip()) for cn in company_numbers_str.split(',')]
         except ValueError:
             logger.error(f"Valor inválido para COMPANY_NUMBERS: '{company_numbers_str}'. Deve ser uma lista de números separados por vírgula.")
             return
@@ -64,15 +65,15 @@ class SchedulerService:
         for company_number in company_numbers:
             logger.info(f"Processando pagamentos para a empresa {company_number} para o período de {start_date} a {end_date}.")
             try:
-                result = rotina.atualizarDadosPagamento(
+                result:RetornoRotina = rotina.atualizarDadosPagamento(
                     companyNumber=company_number,
                     startDate=start_date,
                     endDate=end_date
                 )
-                if result.get("sucesso"):
+                if result.sucesso:
                     logger.info(f"Sucesso ao atualizar pagamentos para a empresa {company_number}.")
                 else:
-                    logger.error(f"Falha ao atualizar pagamentos para a empresa {company_number}: {result.get('mensagem')}")
+                    logger.error(f"Falha ao atualizar pagamentos para a empresa {company_number}: {result.mensagem}")
             except Exception as e:
                 logger.error(f"Erro inesperado ao processar empresa {company_number}: {e}", exc_info=True)
 
@@ -81,7 +82,7 @@ class SchedulerService:
         return True
 
 
-    def inicializarTarefas(self):
+    def inicializarTarefas(self) -> bool:
         """
         Inicia o agendador de tarefas (scheduler).
         """

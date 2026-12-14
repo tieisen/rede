@@ -1,7 +1,8 @@
 from pathlib import Path
+from collections.abc import Iterator
 from contextlib import contextmanager
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker, DeclarativeBase
+from sqlalchemy.orm import Session, sessionmaker, DeclarativeBase
 
 BASE_DIR = Path(__file__).resolve().parents[3]
 DB_PATH = BASE_DIR / "src\\rede\\database\\db.sqlite"
@@ -24,7 +25,7 @@ SessionLocal = sessionmaker(
     expire_on_commit=False
 )
 
-def verificarCriarBanco():
+def verificarCriarBanco() -> None:
     """
         Cria o arquivo SQLite (db.sqlite) caso ainda não exista.
     """
@@ -34,7 +35,7 @@ def verificarCriarBanco():
         DB_PATH.touch()
 
 
-def criarTabelas():
+def criarTabelas() -> None:
     """
         Cria as tabelas dos models registrados (tokens) caso ainda não existam.
     """
@@ -43,7 +44,7 @@ def criarTabelas():
     Base.metadata.create_all(bind=engine)
 
 @contextmanager
-def get_session():
+def get_session() -> Iterator[Session]:
     """
         Context manager que abre uma sessão do SQLAlchemy e garante o fechamento ao final.
 

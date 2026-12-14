@@ -1,4 +1,5 @@
 import os
+from collections.abc import AsyncIterator
 from datetime import datetime
 from dotenv import load_dotenv
 from fastapi import FastAPI
@@ -10,16 +11,16 @@ from src.rede.utils.log import set_logger
 logger = set_logger(__name__)
 load_dotenv()
 
-api_title:str = os.getenv('API_TITLE')
-api_description:str = os.getenv('API_DESCRIPTION')
-api_version:str = os.getenv('API_VERSION')
+api_title:str | None = os.getenv('API_TITLE')
+api_description:str | None = os.getenv('API_DESCRIPTION')
+api_version:str | None = os.getenv('API_VERSION')
 
 if not any([api_title,api_description,api_version]):
     raise ValueError("API config not found.")
 
 sch = SchedulerService()
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """
         Ciclo de vida da aplicação: inicia o scheduler na subida da API
         e encerra no desligamento.
@@ -47,7 +48,7 @@ app.add_middleware(
 app.include_router(router, tags=["API"])
 
 @app.get("/",include_in_schema=False)
-def read_root():
+def read_root() -> dict[str, str]:
     """
         Rota raiz. Retorna o título e a versão da API.
     """
